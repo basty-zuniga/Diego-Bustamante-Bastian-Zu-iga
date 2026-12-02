@@ -1,15 +1,20 @@
 package com.example.MPAZ
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.*
@@ -19,9 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -50,6 +60,10 @@ fun PanelCoordinacionScreen(
     val uiState by reservaViewModel.uiState.collectAsState()
     var tabSeleccionada by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(Unit) {
+        reservaViewModel.refrescarDatos()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -76,7 +90,10 @@ fun PanelCoordinacionScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { reservaViewModel.refrescarDatos() }) {
+                    IconButton(
+                        onClick = { reservaViewModel.refrescarDatos(notificar = true) },
+                        enabled = !uiState.cargando
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
                     }
                     IconButton(onClick = onCerrarSesion) {
@@ -109,6 +126,13 @@ fun PanelCoordinacionScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (uiState.cargando) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = AzulEscolarTerciario
+                )
+            }
+
             if (uiState.mensajeFeedback != null) {
                 Surface(
                     color = if (uiState.esError) Color(0xFFFFEBEE) else VerdePetroleoSuave,
@@ -144,6 +168,9 @@ fun PanelCoordinacionScreen(
                     onCrearUsuario = { nombre, correo, clave, perfil ->
                         reservaViewModel.registrarCuentaUsuario(nombre, correo, clave, perfil)
                     },
+                    onCambiarClave = { correo, nuevaClave ->
+                        reservaViewModel.cambiarClaveCuentaUsuario(correo, nuevaClave)
+                    },
                     onEliminarUsuario = { correo ->
                         reservaViewModel.eliminarCuentaUsuario(correo)
                     }
@@ -160,7 +187,9 @@ private fun SeccionGestionReservas(
     onRechazar: (String) -> Unit,
     onEliminar: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var filtroEstado by remember { mutableStateOf("TODOS") }
+    var solicitudDetalle by remember { mutableStateOf<SolicitudReserva?>(null) }
 
     val pendientes = reservas.count { it.estadoActual == "PENDIENTE" }
     val aprobadas = reservas.count { it.estadoActual == "APROBADA" }
@@ -198,7 +227,10 @@ private fun SeccionGestionReservas(
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(listaFiltrada) { reserva ->
+            items(
+                items = listaFiltrada,
+                key = { "${it.codigoReserva}_${it.estadoActual}" }
+            ) { reserva ->
                 ElevatedCard(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -206,9 +238,27 @@ private fun SeccionGestionReservas(
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(reserva.nombreSala, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(reserva.nombreSala, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                if (reserva.esUrgente) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(color = RojoRechazado, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = "URGENTE",
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = reserva.estadoActual,
                                 fontWeight = FontWeight.Bold,
@@ -220,9 +270,58 @@ private fun SeccionGestionReservas(
                                 }
                             )
                         }
+
                         Text("Docente: ${reserva.nombreSolicitante} (${reserva.correoSolicitante})", fontSize = 12.sp)
                         Text("Fecha: ${reserva.fechaSolicitud} • ${reserva.bloqueHorario}", fontSize = 12.sp, color = Color.Gray)
-                        Text("Actividad: ${reserva.motivoUso}", fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+                        Text("Actividad: ${reserva.motivoUso}", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+
+                        if (reserva.esUrgente && reserva.motivoUrgencia.isNotBlank()) {
+                            Text(
+                                text = "Urgencia: ${reserva.motivoUrgencia}",
+                                fontSize = 12.sp,
+                                color = RojoRechazado,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+
+                        if (!reserva.adjuntoNombre.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (reserva.adjuntoTipo == "PDF") Icons.Default.PictureAsPdf else Icons.Default.Image,
+                                    contentDescription = null,
+                                    tint = AzulEscolarTerciario,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Adjunto: ${reserva.adjuntoNombre}",
+                                    fontSize = 12.sp,
+                                    color = AzulEscolarTerciario,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = { solicitudDetalle = reserva },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ver Detalle y Adjuntos", fontSize = 12.sp)
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -257,12 +356,154 @@ private fun SeccionGestionReservas(
             }
         }
     }
+
+    solicitudDetalle?.let { sol ->
+        AlertDialog(
+            onDismissRequest = { solicitudDetalle = null },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Detalle de Solicitud",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (sol.esUrgente) {
+                        Surface(color = RojoRechazado, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "URGENTE",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text("Código: ${sol.codigoReserva}", fontSize = 12.sp, color = Color.Gray)
+                    Text("Estado: ${sol.estadoActual}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    HorizontalDivider()
+                    Text("Docente: ${sol.nombreSolicitante}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Correo: ${sol.correoSolicitante}", fontSize = 12.sp, color = Color.Gray)
+                    Text("Espacio: ${sol.nombreSala}", fontSize = 13.sp)
+                    Text("Fecha y Bloque: ${sol.fechaSolicitud} • ${sol.bloqueHorario}", fontSize = 13.sp)
+                    Text("Actividad: ${sol.motivoUso}", fontSize = 13.sp)
+
+                    if (sol.esUrgente) {
+                        Surface(
+                            color = Color(0xFFFFEBEE),
+                            border = BorderStroke(1.dp, RojoRechazado),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.PriorityHigh, contentDescription = null, tint = RojoRechazado, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Motivo de Urgencia:", fontWeight = FontWeight.Bold, color = RojoRechazado, fontSize = 12.sp)
+                                }
+                                Text(
+                                    text = sol.motivoUrgencia.ifBlank { "Sin motivo detallado" },
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Text("Archivo / Evidencia Adjunta:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+
+                    if (sol.adjuntoRuta.isNullOrBlank()) {
+                        Text("No se adjuntaron imágenes ni documentos PDF.", fontSize = 12.sp, color = Color.Gray)
+                    } else if (sol.adjuntoTipo == "IMAGEN") {
+                        val bitmap = remember(sol.adjuntoRuta) { BitmapFactory.decodeFile(sol.adjuntoRuta) }
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "Evidencia adjunta",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            Text("Archivo: ${sol.adjuntoNombre ?: "imagen.jpg"}", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AdjuntosHelper.abrirArchivoExterno(context, sol.adjuntoRuta, "IMAGEN")
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Abrir imagen completa", fontSize = 12.sp)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = RojoRechazado)
+                            Spacer(Modifier.width(6.dp))
+                            Text(sol.adjuntoNombre ?: "documento.pdf", fontSize = 13.sp)
+                        }
+                        Button(
+                            onClick = {
+                                AdjuntosHelper.abrirArchivoExterno(context, sol.adjuntoRuta, "PDF")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AzulEscolarTerciario),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Abrir PDF adjunto", fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        onRechazar(sol.codigoReserva)
+                        solicitudDetalle = null
+                    }) {
+                        Text("Rechazar", color = RojoRechazado)
+                    }
+                    Button(
+                        onClick = {
+                            onAprobar(sol.codigoReserva)
+                            solicitudDetalle = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = VerdeAprobado)
+                    ) {
+                        Text("Aprobar")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { solicitudDetalle = null }) {
+                    Text("Cerrar")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun SeccionGestionUsuarios(
     usuarios: List<Usuario>,
     onCrearUsuario: (String, String, String, String) -> Unit,
+    onCambiarClave: (String, String) -> Unit,
     onEliminarUsuario: (String) -> Unit
 ) {
     var nombre by remember { mutableStateOf("") }
@@ -343,29 +584,160 @@ private fun SeccionGestionUsuarios(
             )
         }
 
-        items(usuarios) { user ->
-            OutlinedCard(
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+        items(items = usuarios, key = { it.correo }) { user ->
+            TarjetaCuentaExpandible(
+                user = user,
+                onCambiarClave = { nuevaClave -> onCambiarClave(user.correo, nuevaClave) },
+                onEliminarUsuario = { onEliminarUsuario(user.correo) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TarjetaCuentaExpandible(
+    user: Usuario,
+    onCambiarClave: (String) -> Unit,
+    onEliminarUsuario: () -> Unit
+) {
+    var expandido by remember { mutableStateOf(false) }
+    var editandoClave by remember { mutableStateOf(false) }
+    var nuevaClave by remember { mutableStateOf("") }
+    var verClave by remember { mutableStateOf(false) }
+
+    val esCoordinador = user.perfil.equals("COORDINADOR", ignoreCase = true)
+    val etiquetaCargo = if (esCoordinador) "Coordinador" else "Docente"
+    val colorCargo = if (esCoordinador) AzulEscolarTerciario else VerdePetroleoPrimario
+
+    OutlinedCard(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expandido = !expandido }
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Vista compacta: SOLO Nombre y Cargo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(user.nombreCompleto, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(user.correo, fontSize = 12.sp, color = Color.Gray)
+                    Surface(
+                        shape = CircleShape,
+                        color = colorCargo.copy(alpha = 0.14f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = colorCargo,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
                         Text(
-                            text = user.perfil,
-                            fontSize = 11.sp,
+                            text = user.nombreCompleto,
                             fontWeight = FontWeight.Bold,
-                            color = if (user.perfil == "COORDINADOR") AzulEscolarTerciario else VerdePetroleoPrimario
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = etiquetaCargo,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorCargo
                         )
                     }
+                }
+                Icon(
+                    imageVector = if (expandido) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expandido) "Contraer" else "Ver detalles",
+                    tint = Color.Gray
+                )
+            }
+
+            // Vista desplegable al tocar la tarjeta
+            AnimatedVisibility(visible = expandido) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Correo institucional: ${user.correo}",
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Perfil asignado: ${user.perfil}",
+                        fontSize = 12.sp,
+                        color = Color.Gray
+                    )
+
+                    // Botón y formulario para cambiar contraseña
+                    OutlinedButton(
+                        onClick = {
+                            editandoClave = !editandoClave
+                            nuevaClave = ""
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (editandoClave) "Cancelar cambio de contraseña" else "Cambiar contraseña",
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    if (editandoClave) {
+                        OutlinedTextField(
+                            value = nuevaClave,
+                            onValueChange = { nuevaClave = it },
+                            label = { Text("Nueva contraseña (mín. 6 caracteres)") },
+                            singleLine = true,
+                            visualTransformation = if (verClave) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { verClave = !verClave }) {
+                                    Icon(
+                                        imageVector = if (verClave) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Mostrar u ocultar contraseña"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                onCambiarClave(nuevaClave)
+                                nuevaClave = ""
+                                editandoClave = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = colorCargo),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Guardar nueva contraseña", fontSize = 12.sp)
+                        }
+                    }
+
+                    // Opción de eliminar cuenta (protegiendo admin@marcelapaz.cl)
                     if (user.correo != "admin@marcelapaz.cl") {
-                        IconButton(onClick = { onEliminarUsuario(user.correo) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Eliminar usuario", tint = RojoRechazado)
+                        TextButton(
+                            onClick = onEliminarUsuario,
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = RojoRechazado, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Eliminar cuenta", color = RojoRechazado, fontSize = 12.sp)
                         }
                     }
                 }

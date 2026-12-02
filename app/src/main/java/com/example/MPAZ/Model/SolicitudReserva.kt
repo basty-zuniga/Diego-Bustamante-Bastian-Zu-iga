@@ -9,5 +9,10 @@ data class SolicitudReserva(
     val correoSolicitante: String,
     val nombreSolicitante: String,
     val motivoUso: String,
-    val estadoActual: String = "PENDIENTE"
+    val estadoActual: String = "PENDIENTE",
+    val esUrgente: Boolean = false,
+    val motivoUrgencia: String = "",
+    val adjuntoRuta: String? = null,
+    val adjuntoTipo: String? = null,
+    val adjuntoNombre: String? = null
 )
