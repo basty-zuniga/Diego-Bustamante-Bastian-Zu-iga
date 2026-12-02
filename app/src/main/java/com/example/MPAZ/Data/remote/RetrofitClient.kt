@@ -9,7 +9,7 @@ object RetrofitClient {
 
     // IMPORTANTE: Cuando desplieguen en Render, reemplacen esta URL por la de su servicio
     // Ejemplo: "https://reservas-mpaz-api.onrender.com/"
-    private const val BASE_URL_MICROSERVICIO = "https://reservas-mpaz-api.onrender.com/"
+    private const val BASE_URL_MICROSERVICIO = "http://10.0.2.2:8080/"
     private const val BASE_URL_FERIADOS_API = "https://apis.digital.gob.cl/"
 
     // Render en plan gratuito tarda ~30s en despertar si estuvo inactivo; aumentamos el timeout

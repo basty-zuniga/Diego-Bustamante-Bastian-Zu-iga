@@ -36,7 +36,7 @@ public class MpazRestController {
     }
 
     @GetMapping("/health")
-    public ResponseEntity> verificarEstado() {
+    public ResponseEntity<?> verificarEstado() {
         return ResponseEntity.ok(Map.of(
                 "servicio", "Microservicio Escuela Marcela Paz",
                 "estado", "ACTIVO"

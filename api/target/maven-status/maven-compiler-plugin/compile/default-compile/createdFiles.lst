@@ -1,0 +1,6 @@
+mpaz\api\controller\MpazRestController.class
+mpaz\api\MpazApiApplication.class
+mpaz\api\model\ReservaEspacio.class
+mpaz\api\repository\CuentaUsuarioRepository.class
+mpaz\api\model\CuentaUsuario.class
+mpaz\api\repository\ReservaEspacioRepository.class
