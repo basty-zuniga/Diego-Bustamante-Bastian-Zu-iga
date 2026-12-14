@@ -76,6 +76,10 @@ fun PanelDocenteScreen(
     val uiState by reservaViewModel.uiState.collectAsState()
     var tabSeleccionada by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(Unit) {
+        reservaViewModel.refrescarDatos()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -291,7 +295,7 @@ private fun FormularioNuevaReserva(
             text = "Nueva Solicitud de Espacio",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = VerdePetroleoOscuro
+            color = MaterialTheme.colorScheme.primary
         )
 
         // Selector de Sala
@@ -396,10 +400,23 @@ private fun FormularioNuevaReserva(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SECCIÓN URGENCIA
+        // SECCIÓN URGENCIA (Adaptada para alto contraste en Modo Claro y Modo Oscuro)
+        val colorTextoUrgencia = if (esUrgente) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+
         Surface(
-            color = if (esUrgente) Color(0xFFFFEBEE) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            border = BorderStroke(1.dp, if (esUrgente) RojoRechazado else Color.LightGray),
+            color = if (esUrgente) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            },
+            border = BorderStroke(
+                1.dp,
+                if (esUrgente) RojoRechazado else MaterialTheme.colorScheme.outline
+            ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -413,14 +430,14 @@ private fun FormularioNuevaReserva(
                         Icon(
                             Icons.Default.PriorityHigh,
                             contentDescription = null,
-                            tint = if (esUrgente) RojoRechazado else VerdePetroleoOscuro
+                            tint = colorTextoUrgencia
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Solicitud Urgente",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = if (esUrgente) RojoRechazado else VerdePetroleoOscuro
+                            color = colorTextoUrgencia
                         )
                     }
                     Switch(
@@ -441,6 +458,19 @@ private fun FormularioNuevaReserva(
                         placeholder = { Text("Explica por qué requiere atención prioritaria...") },
                         minLines = 2,
                         shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedLabelColor = MaterialTheme.colorScheme.onErrorContainer,
+                            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedBorderColor = RojoRechazado,
+                            unfocusedBorderColor = RojoRechazado.copy(alpha = 0.7f),
+                            cursorColor = RojoRechazado
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -452,7 +482,7 @@ private fun FormularioNuevaReserva(
             text = "Adjuntar respaldo (Imagen, Cámara o PDF)",
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
-            color = VerdePetroleoOscuro
+            color = MaterialTheme.colorScheme.onSurface
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),

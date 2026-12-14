@@ -7,22 +7,27 @@ import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
 
-    // IMPORTANTE: Cuando desplieguen en Render, reemplacen esta URL por la de su servicio
-    // Ejemplo: "https://reservas-mpaz-api.onrender.com/"
-    private const val BASE_URL_MICROSERVICIO = "http://10.0.2.2:8080/"
+    // Reemplaza por la URL exacta que te entregue Render (terminada en /)
+    private const val BASE_URL_MICROSERVICIO = "https://aplicacion-movil-mpaz.onrender.com/"
     private const val BASE_URL_FERIADOS_API = "https://apis.digital.gob.cl/"
 
-    // Render en plan gratuito tarda ~30s en despertar si estuvo inactivo; aumentamos el timeout
-    private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(40, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
-        .writeTimeout(40, TimeUnit.SECONDS)
+    // 25s para tolerar el arranque en frío del plan gratuito de Render sin caer en modo local
+    private val okHttpMicroservicio = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    // 5s para la API externa de feriados (si demora, no bloquea el flujo de la app)
+    private val okHttpFeriados = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
     val mpazService: MpazApiService by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL_MICROSERVICIO)
-            .client(okHttpClient)
+            .client(okHttpMicroservicio)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(MpazApiService::class.java)
@@ -31,7 +36,7 @@ object RetrofitClient {
     val feriadosService: FeriadosApiService by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL_FERIADOS_API)
-            .client(okHttpClient)
+            .client(okHttpFeriados)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(FeriadosApiService::class.java)
