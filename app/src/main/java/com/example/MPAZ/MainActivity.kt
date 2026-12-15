@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,10 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,16 +53,21 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
     var clave by remember { mutableStateOf("") }
     var claveVisible by remember { mutableStateOf(false) }
 
-    // Navegación automática según el perfil devuelto por el microservicio en Render
+    var mostrarRecuperar by remember { mutableStateOf(false) }
+    var mensajeExitoLocal by remember { mutableStateOf<String?>(null) }
+
+    // Navegación según los 4 roles institucionales
     LaunchedEffect(uiState.usuarioAutenticado) {
         val usuario = uiState.usuarioAutenticado ?: return@LaunchedEffect
-        val destino = if (usuario.perfil == "COORDINADOR") {
+        val perfil = usuario.perfil.uppercase()
+        val destino = if (perfil == "COORDINADOR" || perfil == "DIRECTIVO") {
             Intent(context, AdminActivity::class.java)
         } else {
             Intent(context, UsuarioActivity::class.java)
         }
         destino.putExtra("CORREO_USUARIO", usuario.correo)
         destino.putExtra("NOMBRE_USUARIO", usuario.nombreCompleto)
+        destino.putExtra("PERFIL_USUARIO", perfil)
         context.startActivity(destino)
     }
 
@@ -75,7 +78,7 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Cabecera Institucional con degradado Verde Petróleo y Escudo Oficial
+        // Cabecera Institucional
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -93,7 +96,7 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
                     shape = CircleShape,
                     color = Color.White,
                     shadowElevation = 6.dp,
-                    modifier = Modifier.size(116.dp)
+                    modifier = Modifier.size(112.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.logo_marcela_paz),
@@ -120,7 +123,7 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         // Tarjeta de Inicio de Sesión
         ElevatedCard(
@@ -135,19 +138,20 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "Ingreso Institucional",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = VerdePetroleoPrimario
+                    color = MaterialTheme.colorScheme.primary
                 )
 
                 OutlinedTextField(
                     value = correo,
                     onValueChange = {
                         correo = it
+                        mensajeExitoLocal = null
                         loginViewModel.limpiarError()
                     },
                     label = { Text("Correo institucional") },
@@ -162,6 +166,7 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
                     value = clave,
                     onValueChange = {
                         clave = it
+                        mensajeExitoLocal = null
                         loginViewModel.limpiarError()
                     },
                     label = { Text("Contraseña") },
@@ -180,23 +185,44 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (uiState.mensajeError != null) {
+                // Alerta animada de error
+                AnimatedVisibility(visible = uiState.mensajeError != null) {
                     Surface(
-                        color = Color(0xFFFFEBEE),
+                        color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = uiState.mensajeError!!,
-                            color = RojoRechazado,
+                            text = uiState.mensajeError ?: "",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
 
+                // Alerta animada de confirmación de recuperación de clave
+                AnimatedVisibility(visible = mensajeExitoLocal != null) {
+                    Surface(
+                        color = Color(0xFFE8F5E9),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = mensajeExitoLocal ?: "",
+                            color = VerdeAprobado,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 Button(
-                    onClick = { loginViewModel.iniciarSesion(correo, clave) },
+                    onClick = {
+                        mensajeExitoLocal = null
+                        loginViewModel.iniciarSesion(correo, clave)
+                    },
                     enabled = !uiState.cargando,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = VerdePetroleoPrimario),
@@ -210,43 +236,167 @@ fun LoginScreen(loginViewModel: LoginViewModel = viewModel()) {
                         Text("Ingresar al Sistema", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
                     }
                 }
+
+                // Recuperación de contraseña y aviso de alta exclusiva por Coordinación
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    TextButton(onClick = { mostrarRecuperar = true }) {
+                        Icon(Icons.Default.LockReset, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("¿Olvidaste tu contraseña? Recuperar clave", fontSize = 12.sp)
+                    }
+                    Text(
+                        text = "La creación de nuevas cuentas es gestionada exclusivamente por Coordinación Académica.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Botones de autocompletado rápido para agilizar la defensa ante el docente
+        // 4 Perfiles de demostración para la defensa
         Text(
-            text = "Perfiles de demostración:",
+            text = "Accesos rápidos por rol (4 perfiles):",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
-                onClick = {
-                    correo = "diego@marcelapaz.cl"
-                    clave = "123456"
-                },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Docente", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        correo = "diego@marcelapaz.cl"
+                        clave = "123456"
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("1. Docente", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        correo = "admin@marcelapaz.cl"
+                        clave = "admin123"
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("2. Coordinador", fontSize = 12.sp)
+                }
             }
-            OutlinedButton(
-                onClick = {
-                    correo = "admin@marcelapaz.cl"
-                    clave = "admin123"
-                },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Coordinador", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        correo = "directivo@marcelapaz.cl"
+                        clave = "dir123"
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("3. Directivo", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        correo = "encargado@marcelapaz.cl"
+                        clave = "sala123"
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("4. Encargado Sala", fontSize = 12.sp)
+                }
             }
         }
+        Spacer(modifier = Modifier.height(16.dp))
     }
+
+    if (mostrarRecuperar) {
+        DialogoRecuperarClave(
+            correoInicial = correo,
+            onDismiss = { mostrarRecuperar = false },
+            onRecuperar = { correoRec, nuevaClave ->
+                loginViewModel.recuperarClave(correoRec, nuevaClave)
+                correo = correoRec.trim()
+                clave = nuevaClave.trim()
+                mensajeExitoLocal = "Contraseña restablecida para $correo."
+                mostrarRecuperar = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialogoRecuperarClave(
+    correoInicial: String,
+    onDismiss: () -> Unit,
+    onRecuperar: (String, String) -> Unit
+) {
+    var correo by remember { mutableStateOf(correoInicial) }
+    var nuevaClave by remember { mutableStateOf("") }
+    var confirmarClave by remember { mutableStateOf("") }
+    var errorForm by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Recuperar Contraseña", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Ingresa tu correo institucional para restablecer tu clave de acceso.",
+                    fontSize = 13.sp
+                )
+                OutlinedTextField(
+                    value = correo,
+                    onValueChange = { correo = it; errorForm = null },
+                    label = { Text("Correo institucional") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nuevaClave,
+                    onValueChange = { nuevaClave = it; errorForm = null },
+                    label = { Text("Nueva contraseña") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmarClave,
+                    onValueChange = { confirmarClave = it; errorForm = null },
+                    label = { Text("Confirmar contraseña") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorForm != null) {
+                    Text(errorForm!!, color = RojoRechazado, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        !correo.contains("@") -> errorForm = "Ingresa un correo registrado válido."
+                        nuevaClave.trim().length < 6 -> errorForm = "Mínimo 6 caracteres."
+                        nuevaClave != confirmarClave -> errorForm = "Las contraseñas no coinciden."
+                        else -> onRecuperar(correo.trim(), nuevaClave.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VerdePetroleoPrimario)
+            ) {
+                Text("Restablecer", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }

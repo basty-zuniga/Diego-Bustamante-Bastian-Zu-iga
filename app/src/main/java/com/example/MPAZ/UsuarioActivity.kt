@@ -51,12 +51,14 @@ class UsuarioActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val correoUsuario = intent.getStringExtra("CORREO_USUARIO") ?: "docente@marcelapaz.cl"
         val nombreUsuario = intent.getStringExtra("NOMBRE_USUARIO") ?: "Docente MPAZ"
+        val perfilUsuario = intent.getStringExtra("PERFIL_USUARIO") ?: "DOCENTE"
 
         setContent {
             EscuelaEscritoraMarcelaPazTheme {
                 PanelDocenteScreen(
                     correoUsuario = correoUsuario,
                     nombreUsuario = nombreUsuario,
+                    perfilUsuario = perfilUsuario,
                     onCerrarSesion = { finish() }
                 )
             }
@@ -69,12 +71,18 @@ class UsuarioActivity : ComponentActivity() {
 fun PanelDocenteScreen(
     correoUsuario: String,
     nombreUsuario: String,
+    perfilUsuario: String = "DOCENTE",
     onCerrarSesion: () -> Unit,
     reservaViewModel: ReservaViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val uiState by reservaViewModel.uiState.collectAsState()
+    val esEncargado = perfilUsuario.equals("ENCARGADO_SALA", ignoreCase = true)
+
     var tabSeleccionada by remember { mutableIntStateOf(0) }
+    var nombreVisible by remember { mutableStateOf(nombreUsuario) }
+    var mostrarEditarPerfil by remember { mutableStateOf(false) }
+    val salasAcondicionadas = remember { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
         reservaViewModel.refrescarDatos()
@@ -84,7 +92,7 @@ fun PanelDocenteScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = VerdePetroleoPrimario,
+                    containerColor = if (esEncargado) Color(0xFF1B4D3E) else VerdePetroleoPrimario,
                     titleContentColor = Color.White,
                     actionIconContentColor = Color.White
                 ),
@@ -103,18 +111,27 @@ fun PanelDocenteScreen(
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
-                            Text("Portal Docente", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(nombreUsuario, fontSize = 12.sp, color = DoradoSuave)
+                            Text(
+                                text = if (esEncargado) "Encargado de Salas y CRA" else "Portal Docente",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(nombreVisible, fontSize = 12.sp, color = DoradoSuave)
                         }
                     }
                 },
                 actions = {
+                    IconButton(onClick = { mostrarEditarPerfil = true }) {
+                        Icon(Icons.Default.AccountCircle, contentDescription = "Editar Perfil")
+                    }
                     IconButton(onClick = {
                         context.startActivity(Intent(context, VerEspaciosActivity::class.java))
                     }) {
                         Icon(Icons.Default.MeetingRoom, contentDescription = "Ver Salas")
                     }
-                    IconButton(onClick = { reservaViewModel.refrescarDatos() }) {
+                    IconButton(onClick = { reservaViewModel.refrescarDatos(notificar = true) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Sincronizar")
                     }
                     IconButton(onClick = onCerrarSesion) {
@@ -125,18 +142,33 @@ fun PanelDocenteScreen(
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tabSeleccionada == 0,
-                    onClick = { tabSeleccionada = 0 },
-                    icon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null) },
-                    label = { Text("Solicitar Espacio") }
-                )
-                NavigationBarItem(
-                    selected = tabSeleccionada == 1,
-                    onClick = { tabSeleccionada = 1 },
-                    icon = { Icon(Icons.Default.EventNote, contentDescription = null) },
-                    label = { Text("Mis Reservas") }
-                )
+                if (esEncargado) {
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 0,
+                        onClick = { tabSeleccionada = 0 },
+                        icon = { Icon(Icons.Default.Checklist, contentDescription = null) },
+                        label = { Text("Preparar Salas") }
+                    )
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 1,
+                        onClick = { tabSeleccionada = 1 },
+                        icon = { Icon(Icons.Default.BuildCircle, contentDescription = null) },
+                        label = { Text("Bloquear Espacio") }
+                    )
+                } else {
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 0,
+                        onClick = { tabSeleccionada = 0 },
+                        icon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null) },
+                        label = { Text("Solicitar Espacio") }
+                    )
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 1,
+                        onClick = { tabSeleccionada = 1 },
+                        icon = { Icon(Icons.Default.EventNote, contentDescription = null) },
+                        label = { Text("Mis Reservas") }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -171,43 +203,278 @@ fun PanelDocenteScreen(
                 }
             }
 
-            if (tabSeleccionada == 0) {
-                FormularioNuevaReserva(
-                    uiState = uiState,
-                    onFechaCambiada = { reservaViewModel.verificarFechaFeriado(it) },
-                    onEnviarReserva = { sala, modulo, fecha, motivo, urgente, motivoUrg, ruta, tipo, nombreAdj ->
-                        reservaViewModel.registrarReserva(
-                            sala = sala,
-                            modulo = modulo,
-                            fecha = fecha,
-                            motivo = motivo,
-                            correoUsuario = correoUsuario,
-                            nombreUsuario = nombreUsuario,
-                            esUrgente = urgente,
-                            motivoUrgencia = motivoUrg,
-                            adjuntoRuta = ruta,
-                            adjuntoTipo = tipo,
-                            adjuntoNombre = nombreAdj
-                        )
-                    }
-                )
-            } else {
-                val misReservas = uiState.reservas.filter {
-                    it.correoSolicitante.equals(correoUsuario, ignoreCase = true)
+            if (esEncargado) {
+                if (tabSeleccionada == 0) {
+                    AgendaEncargadoSalas(
+                        reservas = uiState.reservas.filter { it.estadoActual != "RECHAZADA" },
+                        salas = uiState.salas,
+                        cargando = uiState.cargando,
+                        salasAcondicionadas = salasAcondicionadas,
+                        onMarcarLista = { codigo ->
+                            if (salasAcondicionadas.contains(codigo)) {
+                                salasAcondicionadas.remove(codigo)
+                            } else {
+                                salasAcondicionadas.add(codigo)
+                                Toast.makeText(context, "Sala acondicionada para $codigo", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                } else {
+                    FormularioNuevaReserva(
+                        tituloFormulario = "Registrar Mantenimiento o Bloqueo de Sala",
+                        uiState = uiState,
+                        onFechaCambiada = { reservaViewModel.verificarFechaFeriado(it) },
+                        onEnviarReserva = { sala, modulo, fecha, motivo, urgente, motivoUrg, ruta, tipo, nombreAdj ->
+                            reservaViewModel.registrarReserva(
+                                sala = sala,
+                                modulo = modulo,
+                                fecha = fecha,
+                                motivo = "[MANTENCIÓN / CRA] $motivo",
+                                correoUsuario = correoUsuario,
+                                nombreUsuario = nombreVisible,
+                                esUrgente = urgente,
+                                motivoUrgencia = motivoUrg,
+                                adjuntoRuta = ruta,
+                                adjuntoTipo = tipo,
+                                adjuntoNombre = nombreAdj
+                            )
+                        }
+                    )
                 }
-                ListaMisReservas(
-                    reservas = misReservas,
-                    cargando = uiState.cargando,
-                    onCancelar = { reservaViewModel.eliminarSolicitud(it) }
-                )
+            } else {
+                if (tabSeleccionada == 0) {
+                    FormularioNuevaReserva(
+                        tituloFormulario = "Nueva Solicitud de Espacio",
+                        uiState = uiState,
+                        onFechaCambiada = { reservaViewModel.verificarFechaFeriado(it) },
+                        onEnviarReserva = { sala, modulo, fecha, motivo, urgente, motivoUrg, ruta, tipo, nombreAdj ->
+                            reservaViewModel.registrarReserva(
+                                sala = sala,
+                                modulo = modulo,
+                                fecha = fecha,
+                                motivo = motivo,
+                                correoUsuario = correoUsuario,
+                                nombreUsuario = nombreVisible,
+                                esUrgente = urgente,
+                                motivoUrgencia = motivoUrg,
+                                adjuntoRuta = ruta,
+                                adjuntoTipo = tipo,
+                                adjuntoNombre = nombreAdj
+                            )
+                        }
+                    )
+                } else {
+                    val misReservas = uiState.reservas.filter {
+                        it.correoSolicitante.equals(correoUsuario, ignoreCase = true)
+                    }
+                    ListaMisReservas(
+                        reservas = misReservas,
+                        cargando = uiState.cargando,
+                        onCancelar = { reservaViewModel.eliminarSolicitud(it) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (mostrarEditarPerfil) {
+        DialogoEditarPerfilUsuario(
+            correo = correoUsuario,
+            nombreActual = nombreVisible,
+            rolEtiqueta = if (esEncargado) "Encargado de Salas y CRA" else "Docente",
+            onDismiss = { mostrarEditarPerfil = false },
+            onGuardar = { nuevoNombre, nuevaClave ->
+                reservaViewModel.editarPerfilUsuario(correoUsuario, nuevoNombre, nuevaClave)
+                if (nuevoNombre.trim().length >= 3) {
+                    nombreVisible = nuevoNombre.trim()
+                }
+                mostrarEditarPerfil = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AgendaEncargadoSalas(
+    reservas: List<SolicitudReserva>,
+    salas: List<Puesto>,
+    cargando: Boolean,
+    salasAcondicionadas: List<String>,
+    onMarcarLista: (String) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Agenda de Acondicionamiento de Espacios",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Verifica el equipamiento requerido por cada docente y marca las salas listas.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        if (cargando && reservas.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = VerdePetroleoPrimario)
+            }
+            return
+        }
+
+        if (reservas.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No hay salas programadas por preparar.", color = Color.Gray)
+            }
+            return
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(reservas) { item ->
+                val estaLista = salasAcondicionadas.contains(item.codigoReserva)
+                val infoSala = salas.find { it.id == item.salaId }
+                OutlinedCard(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.4.dp,
+                        if (estaLista) VerdeAprobado else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = item.nombreSala,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = if (estaLista) VerdeAprobado else NaranjaPendiente,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = if (estaLista) "SALA LISTA" else item.estadoActual,
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Solicitante: ${item.nombreSolicitante} • ${item.fechaSolicitud}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(item.bloqueHorario, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        if (infoSala != null) {
+                            Text(
+                                text = "Equipamiento: ${infoSala.equipamiento}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text("Actividad: ${item.motivoUso}", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onMarcarLista(item.codigoReserva) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (estaLista) Color.Gray else VerdeAprobado
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = if (estaLista) Icons.Default.Undo else Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (estaLista) "Desmarcar Preparación" else "Confirmar Sala Acondicionada",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+@Composable
+private fun DialogoEditarPerfilUsuario(
+    correo: String,
+    nombreActual: String,
+    rolEtiqueta: String,
+    onDismiss: () -> Unit,
+    onGuardar: (String, String) -> Unit
+) {
+    var nombre by remember { mutableStateOf(nombreActual) }
+    var nuevaClave by remember { mutableStateOf("") }
+    var errorLocal by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar Perfil Institucional", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Correo: $correo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Rol asignado: $rolEtiqueta", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = nombre,
+                    onValueChange = { nombre = it; errorLocal = null },
+                    label = { Text("Nombre completo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nuevaClave,
+                    onValueChange = { nuevaClave = it; errorLocal = null },
+                    label = { Text("Nueva contraseña (opcional)") },
+                    placeholder = { Text("Dejar vacío para mantener") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorLocal != null) {
+                    Text(errorLocal!!, color = RojoRechazado, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        nombre.trim().length < 3 -> errorLocal = "El nombre debe tener al menos 3 caracteres."
+                        nuevaClave.isNotBlank() && nuevaClave.trim().length < 6 ->
+                            errorLocal = "La contraseña debe tener al menos 6 caracteres."
+                        else -> onGuardar(nombre.trim(), nuevaClave.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VerdePetroleoPrimario)
+            ) {
+                Text("Guardar Cambios", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FormularioNuevaReserva(
+    tituloFormulario: String = "Nueva Solicitud de Espacio",
     uiState: ReservaUiState,
     onFechaCambiada: (String) -> Unit,
     onEnviarReserva: (Puesto, ModuloHorario, String, String, Boolean, String, String?, String?, String?) -> Unit
@@ -220,7 +487,6 @@ private fun FormularioNuevaReserva(
     var fecha by remember { mutableStateOf("2026-12-03") }
     var motivo by remember { mutableStateOf("") }
 
-    // Estados de urgencia y archivos adjuntos
     var esUrgente by remember { mutableStateOf(false) }
     var motivoUrgencia by remember { mutableStateOf("") }
     var adjuntoRuta by remember { mutableStateOf<String?>(null) }
@@ -292,13 +558,12 @@ private fun FormularioNuevaReserva(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Nueva Solicitud de Espacio",
+            text = tituloFormulario,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
 
-        // Selector de Sala
         ExposedDropdownMenuBox(
             expanded = expandirSalas,
             onExpandedChange = { expandirSalas = !expandirSalas }
@@ -328,7 +593,6 @@ private fun FormularioNuevaReserva(
             }
         }
 
-        // Selector de Bloque Horario
         ExposedDropdownMenuBox(
             expanded = expandirModulos,
             onExpandedChange = { expandirModulos = !expandirModulos }
@@ -358,7 +622,6 @@ private fun FormularioNuevaReserva(
             }
         }
 
-        // Fecha + Validación con API Externa de Feriados
         OutlinedTextField(
             value = fecha,
             onValueChange = {
@@ -393,14 +656,13 @@ private fun FormularioNuevaReserva(
         OutlinedTextField(
             value = motivo,
             onValueChange = { motivo = it },
-            label = { Text("Actividad pedagógica o asignatura") },
+            label = { Text("Actividad pedagógica o descripción") },
             placeholder = { Text("Ej: Taller de lectura 5° Básico") },
             minLines = 2,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
-        // SECCIÓN URGENCIA (Adaptada para alto contraste en Modo Claro y Modo Oscuro)
         val colorTextoUrgencia = if (esUrgente) {
             MaterialTheme.colorScheme.onErrorContainer
         } else {
@@ -477,7 +739,6 @@ private fun FormularioNuevaReserva(
             }
         }
 
-        // SECCIÓN ADJUNTOS (CÁMARA, GALERÍA Y PDF)
         Text(
             text = "Adjuntar respaldo (Imagen, Cámara o PDF)",
             fontWeight = FontWeight.SemiBold,
@@ -673,6 +934,21 @@ private fun ListaMisReservas(
                             color = RojoRechazado,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+                    if (item.estadoActual == "RECHAZADA" && item.motivoRechazo.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        ) {
+                            Text(
+                                text = "Motivo de rechazo: ${item.motivoRechazo}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
                     }
                     if (!item.adjuntoNombre.isNullOrBlank()) {
                         Text(

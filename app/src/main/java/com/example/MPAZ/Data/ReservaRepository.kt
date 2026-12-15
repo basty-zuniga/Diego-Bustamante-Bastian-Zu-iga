@@ -13,14 +13,14 @@ open class ReservaRepository(
 ) {
 
     companion object {
-        // Cuentas institucionales (se pueden crear, editar clave y eliminar desde Coordinación Académica)
         private val usuariosMemoria = mutableListOf(
             Triple(Usuario(1, "admin@marcelapaz.cl", "Coordinación Académica", "COORDINADOR"), "admin123", true),
             Triple(Usuario(2, "diego@marcelapaz.cl", "Diego Bustamante", "DOCENTE"), "123456", true),
-            Triple(Usuario(3, "bastian@marcelapaz.cl", "Bastián Zúñiga", "DOCENTE"), "123456", true)
+            Triple(Usuario(3, "bastian@marcelapaz.cl", "Bastián Zúñiga", "DOCENTE"), "123456", true),
+            Triple(Usuario(4, "directivo@marcelapaz.cl", "Dirección Académica", "DIRECTIVO"), "dir123", true),
+            Triple(Usuario(5, "encargado@marcelapaz.cl", "Encargado de Salas y CRA", "ENCARGADO_SALA"), "sala123", true)
         )
 
-        // Respaldo local en memoria de reservas
         private val respaldoMemoria = mutableListOf(
             SolicitudReserva(
                 codigoReserva = "MPAZ-101",
@@ -35,10 +35,10 @@ open class ReservaRepository(
             )
         )
 
-        // Conserva urgencia y rutas de archivos adjuntos aunque el DTO remoto no los incluya
         private data class DatosExtraSolicitud(
             val esUrgente: Boolean,
             val motivoUrgencia: String,
+            val motivoRechazo: String,
             val adjuntoRuta: String?,
             val adjuntoTipo: String?,
             val adjuntoNombre: String?
@@ -51,10 +51,11 @@ open class ReservaRepository(
             "${s.salaId}|${s.fechaSolicitud.trim()}|${s.bloqueHorario.trim()}|${s.correoSolicitante.trim().lowercase()}"
 
         private fun registrarExtras(s: SolicitudReserva) {
-            if (s.esUrgente || s.motivoUrgencia.isNotBlank() || !s.adjuntoRuta.isNullOrBlank()) {
+            if (s.esUrgente || s.motivoUrgencia.isNotBlank() || s.motivoRechazo.isNotBlank() || !s.adjuntoRuta.isNullOrBlank()) {
                 val extra = DatosExtraSolicitud(
                     esUrgente = s.esUrgente,
                     motivoUrgencia = s.motivoUrgencia,
+                    motivoRechazo = s.motivoRechazo,
                     adjuntoRuta = s.adjuntoRuta,
                     adjuntoTipo = s.adjuntoTipo,
                     adjuntoNombre = s.adjuntoNombre
@@ -63,6 +64,23 @@ open class ReservaRepository(
                     extrasPorCodigo[s.codigoReserva] = extra
                 }
                 extrasPorClaveCompuesta[claveCompuesta(s)] = extra
+            }
+        }
+
+        private fun actualizarMotivoRechazoEnExtras(codigo: String, motivoRechazo: String) {
+            val base = respaldoMemoria.find { it.codigoReserva == codigo }
+            val previo = extrasPorCodigo[codigo] ?: base?.let { extrasPorClaveCompuesta[claveCompuesta(it)] }
+            val actualizado = DatosExtraSolicitud(
+                esUrgente = previo?.esUrgente ?: base?.esUrgente ?: false,
+                motivoUrgencia = previo?.motivoUrgencia ?: base?.motivoUrgencia ?: "",
+                motivoRechazo = motivoRechazo.trim(),
+                adjuntoRuta = previo?.adjuntoRuta ?: base?.adjuntoRuta,
+                adjuntoTipo = previo?.adjuntoTipo ?: base?.adjuntoTipo,
+                adjuntoNombre = previo?.adjuntoNombre ?: base?.adjuntoNombre
+            )
+            extrasPorCodigo[codigo] = actualizado
+            if (base != null) {
+                extrasPorClaveCompuesta[claveCompuesta(base)] = actualizado
             }
         }
 
@@ -75,6 +93,7 @@ open class ReservaRepository(
                 s.copy(
                     esUrgente = extra.esUrgente,
                     motivoUrgencia = extra.motivoUrgencia,
+                    motivoRechazo = if (s.estadoActual == "RECHAZADA") extra.motivoRechazo else "",
                     adjuntoRuta = extra.adjuntoRuta,
                     adjuntoTipo = extra.adjuntoTipo,
                     adjuntoNombre = extra.adjuntoNombre
@@ -99,7 +118,7 @@ open class ReservaRepository(
         ModuloHorario("M4", "Bloque 4 (Tarde)", "14:15 - 15:45")
     )
 
-    // --- GESTIÓN DE CUENTAS (ADMIN) ---
+    // --- GESTIÓN DE CUENTAS ---
     open fun listarUsuarios(): List<Usuario> = usuariosMemoria.map { it.first }
 
     open fun crearUsuario(nombre: String, correo: String, clave: String, perfil: String): Result<Usuario> {
@@ -110,12 +129,12 @@ open class ReservaRepository(
         if (nombreLimpio.length < 3) return Result.failure(Exception("El nombre debe tener al menos 3 caracteres."))
         if (!correoLimpio.contains("@") || !correoLimpio.contains(".")) return Result.failure(Exception("Correo inválido."))
         if (claveLimpia.length < 6) return Result.failure(Exception("La contraseña debe tener al menos 6 caracteres."))
-        if (usuariosMemoria.any { it.first.correo == correoLimpio }) {
+        if (usuariosMemoria.any { it.first.correo.equals(correoLimpio, ignoreCase = true) }) {
             return Result.failure(Exception("Ya existe una cuenta con ese correo."))
         }
 
         val nuevoId = (usuariosMemoria.maxOfOrNull { it.first.id } ?: 0L) + 1L
-        val nuevoUsuario = Usuario(nuevoId, correoLimpio, nombreLimpio, perfil)
+        val nuevoUsuario = Usuario(nuevoId, correoLimpio, nombreLimpio, perfil.uppercase())
         usuariosMemoria.add(Triple(nuevoUsuario, claveLimpia, false))
         return Result.success(nuevoUsuario)
     }
@@ -134,11 +153,35 @@ open class ReservaRepository(
         return Result.success(Unit)
     }
 
+    open fun actualizarPerfilUsuario(
+        correo: String,
+        nuevoNombre: String,
+        nuevaClave: String? = null
+    ): Result<Usuario> {
+        val correoLimpio = correo.trim().lowercase()
+        val nombreLimpio = nuevoNombre.trim()
+        if (nombreLimpio.length < 3) {
+            return Result.failure(IllegalArgumentException("El nombre debe tener al menos 3 caracteres."))
+        }
+        if (!nuevaClave.isNullOrBlank() && nuevaClave.trim().length < 6) {
+            return Result.failure(IllegalArgumentException("La nueva contraseña debe tener al menos 6 caracteres."))
+        }
+        val index = usuariosMemoria.indexOfFirst { it.first.correo.equals(correoLimpio, ignoreCase = true) }
+        if (index == -1) {
+            return Result.failure(IllegalArgumentException("Cuenta no encontrada."))
+        }
+        val actual = usuariosMemoria[index]
+        val usuarioActualizado = actual.first.copy(nombreCompleto = nombreLimpio)
+        val claveActualizada = if (!nuevaClave.isNullOrBlank()) nuevaClave.trim() else actual.second
+        usuariosMemoria[index] = Triple(usuarioActualizado, claveActualizada, actual.third)
+        return Result.success(usuarioActualizado)
+    }
+
     open fun eliminarUsuario(correo: String): Result<Boolean> {
         val correoLimpio = correo.trim().lowercase()
-        val entrada = usuariosMemoria.find { it.first.correo == correoLimpio }
+        val entrada = usuariosMemoria.find { it.first.correo.equals(correoLimpio, ignoreCase = true) }
             ?: return Result.failure(Exception("Usuario no encontrado."))
-        if (entrada.first.correo == "admin@marcelapaz.cl") {
+        if (entrada.first.correo.equals("admin@marcelapaz.cl", ignoreCase = true)) {
             return Result.failure(Exception("No se puede eliminar la cuenta principal de administración."))
         }
         usuariosMemoria.remove(entrada)
@@ -166,7 +209,9 @@ open class ReservaRepository(
     }
 
     private fun autenticarRespaldoInstitucional(correo: String, clave: String): Result<Usuario>? {
-        val encontrado = usuariosMemoria.find { it.first.correo == correo && it.second == clave }
+        val encontrado = usuariosMemoria.find {
+            it.first.correo.equals(correo, ignoreCase = true) && it.second == clave
+        }
         return encontrado?.let { Result.success(it.first) }
     }
 
@@ -232,11 +277,20 @@ open class ReservaRepository(
         return Result.success(nueva)
     }
 
-    open suspend fun cambiarEstadoReserva(codigo: String, nuevoEstado: String): Result<SolicitudReserva> {
+    open suspend fun cambiarEstadoReserva(
+        codigo: String,
+        nuevoEstado: String,
+        motivoRechazo: String = ""
+    ): Result<SolicitudReserva> {
+        val motivoLimpio = if (nuevoEstado == "RECHAZADA") motivoRechazo.trim() else ""
+        actualizarMotivoRechazoEnExtras(codigo, motivoLimpio)
+
         return try {
             val response = apiService.cambiarEstado(codigo, mapOf("estado" to nuevoEstado))
             if (response.isSuccessful && response.body() != null) {
-                val actualizada = enriquecerConExtras(response.body()!!.toModel())
+                val actualizada = enriquecerConExtras(response.body()!!.toModel()).copy(
+                    motivoRechazo = motivoLimpio
+                )
                 val idx = respaldoMemoria.indexOfFirst { it.codigoReserva == codigo }
                 if (idx != -1) {
                     respaldoMemoria[idx] = actualizada
@@ -246,17 +300,23 @@ open class ReservaRepository(
                 localDb?.reemplazarCacheReservas(respaldoMemoria)
                 Result.success(actualizada)
             } else {
-                actualizarEstadoLocal(codigo, nuevoEstado)
+                actualizarEstadoLocal(codigo, nuevoEstado, motivoLimpio)
             }
         } catch (e: Exception) {
-            actualizarEstadoLocal(codigo, nuevoEstado)
+            actualizarEstadoLocal(codigo, nuevoEstado, motivoLimpio)
         }
     }
 
-    private fun actualizarEstadoLocal(codigo: String, nuevoEstado: String): Result<SolicitudReserva> {
+    private fun actualizarEstadoLocal(
+        codigo: String,
+        nuevoEstado: String,
+        motivoRechazo: String
+    ): Result<SolicitudReserva> {
         val idx = respaldoMemoria.indexOfFirst { it.codigoReserva == codigo }
         if (idx == -1) return Result.failure(Exception("Reserva no encontrada."))
-        val actualizada = enriquecerConExtras(respaldoMemoria[idx].copy(estadoActual = nuevoEstado))
+        val actualizada = enriquecerConExtras(
+            respaldoMemoria[idx].copy(estadoActual = nuevoEstado, motivoRechazo = motivoRechazo)
+        ).copy(motivoRechazo = motivoRechazo)
         respaldoMemoria[idx] = actualizada
         localDb?.reemplazarCacheReservas(respaldoMemoria)
         return Result.success(actualizada)
@@ -267,11 +327,7 @@ open class ReservaRepository(
             val response = apiService.eliminarReserva(codigo)
             respaldoMemoria.removeAll { it.codigoReserva == codigo }
             localDb?.reemplazarCacheReservas(respaldoMemoria)
-            if (response.isSuccessful) {
-                Result.success(true)
-            } else {
-                Result.success(true)
-            }
+            if (response.isSuccessful) Result.success(true) else Result.success(true)
         } catch (e: Exception) {
             respaldoMemoria.removeAll { it.codigoReserva == codigo }
             localDb?.reemplazarCacheReservas(respaldoMemoria)

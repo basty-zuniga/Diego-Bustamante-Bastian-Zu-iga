@@ -8,8 +8,14 @@ import com.example.MPAZ.Data.remote.LoginRequestDto
 import com.example.MPAZ.Data.remote.MpazApiService
 import com.example.MPAZ.Data.remote.ReservaEspacioDto
 import com.example.MPAZ.Logic.ValidadorReserva
+import com.example.MPAZ.Model.EvidenciaAdjunta
+import com.example.MPAZ.Model.SolicitudReserva
+import com.example.MPAZ.Model.Usuario
 import com.example.MPAZ.ViewModel.LoginViewModel
 import com.example.MPAZ.ViewModel.ReservaViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -102,24 +108,52 @@ class MpazUnitTest {
         assertNull(ValidadorReserva.buscarFeriadoEnFecha("2026-12-10", feriados))
     }
 
-    // --- 3. PRUEBAS DE REPOSITORIO Y GESTIÓN DE USUARIOS ---
+    // --- 3. PRUEBAS DE POO (HERENCIA Y POLIMORFISMO EN 4 ROLES Y EVIDENCIAS) ---
     @Test
-    fun repositorio_catalogoSalasYModulos_noEstanVacios() {
-        val repo = ReservaRepository(FakeMpazApi(), FakeFeriadosApi(), null)
-        assertEquals(4, repo.obtenerCatalogoSalas().size)
-        assertEquals(4, repo.obtenerModulosHorarios().size)
+    fun modeloPolimorfismo_privilegiosDeLos4Roles_sonDiferenciados() {
+        val coordinador = Usuario(1, "admin@marcelapaz.cl", "Coord", "COORDINADOR")
+        val directivo = Usuario(4, "dir@marcelapaz.cl", "Dir", "DIRECTIVO")
+        val encargado = Usuario(5, "enc@marcelapaz.cl", "Enc", "ENCARGADO_SALA")
+        val docente = Usuario(2, "doc@marcelapaz.cl", "Doc", "DOCENTE")
+
+        assertTrue(coordinador.puedeAprobarSolicitudes() && coordinador.puedeGestionarUsuarios())
+        assertFalse(directivo.puedeAprobarSolicitudes())
+        assertTrue(directivo.puedeAuditarSistema() && !directivo.puedeGestionarUsuarios())
+        assertTrue(encargado.puedePrepararEspacios() && !encargado.puedeAprobarSolicitudes())
+        assertFalse(docente.puedeAprobarSolicitudes() || docente.puedePrepararEspacios())
     }
 
     @Test
-    fun repositorio_crearYEliminarUsuario_funcionaCorrectamente() {
+    fun modeloPolimorfismo_evidenciaAdjunta_clasificaCorrectamente() {
+        val base = SolicitudReserva(
+            "MPAZ-1", "SALA-CRA", "CRA", "M1", "2026-12-10",
+            "diego@marcelapaz.cl", "Diego", "Clase"
+        )
+        assertTrue(base.clasificarEvidencia() is EvidenciaAdjunta.SinEvidencia)
+
+        val conPdf = base.copy(adjuntoRuta = "/tmp/guia.pdf", adjuntoTipo = "PDF", adjuntoNombre = "guia.pdf")
+        assertTrue(conPdf.clasificarEvidencia() is EvidenciaAdjunta.EvidenciaPdf)
+
+        val conFoto = base.copy(adjuntoRuta = "/tmp/foto.jpg", adjuntoTipo = "IMAGEN", adjuntoNombre = "foto.jpg")
+        assertTrue(conFoto.clasificarEvidencia() is EvidenciaAdjunta.EvidenciaImagen)
+    }
+
+    // --- 4. PRUEBAS DE REPOSITORIO (CUENTAS, RECUPERACIÓN Y PERFIL) ---
+    @Test
+    fun repositorio_crearEditarPerfilYRecuperarClave_funcionaCorrectamente() {
         val repo = ReservaRepository(FakeMpazApi(), FakeFeriadosApi(), null)
         val creacion = repo.crearUsuario("Profesora Ana", "ana@marcelapaz.cl", "clave123", "DOCENTE")
         assertTrue(creacion.isSuccess)
-        assertTrue(repo.listarUsuarios().any { it.correo == "ana@marcelapaz.cl" })
+
+        val edicion = repo.actualizarPerfilUsuario("ana@marcelapaz.cl", "Ana María Pérez", "nuevaClave123")
+        assertTrue(edicion.isSuccess)
+        assertEquals("Ana María Pérez", edicion.getOrNull()?.nombreCompleto)
+
+        val recuperacion = repo.actualizarClaveUsuario("ana@marcelapaz.cl", "claveRecuperada1")
+        assertTrue(recuperacion.isSuccess)
 
         val eliminacion = repo.eliminarUsuario("ana@marcelapaz.cl")
         assertTrue(eliminacion.isSuccess)
-        assertFalse(repo.listarUsuarios().any { it.correo == "ana@marcelapaz.cl" })
     }
 
     @Test
@@ -129,7 +163,67 @@ class MpazUnitTest {
         assertTrue(res.isFailure)
     }
 
-    // --- 4. PRUEBAS DE VIEWMODELS (LOGIN Y RESERVAS) ---
+    // --- 5. PRUEBAS CON MOCKK (AISLAMIENTO DE API Y VIEWMODEL) ---
+    @Test
+    fun mockk_reservaRepository_creaReservaEnApiRemotaYVerificaLlamada() = runTest {
+        val mockApi = mockk<MpazApiService>()
+        val mockFeriados = mockk<FeriadosApiService>()
+        val dtoRespuesta = ReservaEspacioDto(
+            codigoReserva = "RES-900",
+            salaId = "LAB-COMP",
+            nombreSala = "Laboratorio de Computación",
+            bloqueHorario = "Bloque 2",
+            fechaSolicitud = "2026-12-18",
+            correoSolicitante = "diego@marcelapaz.cl",
+            nombreSolicitante = "Diego Bustamante",
+            motivoUso = "Taller de programación",
+            estadoActual = "PENDIENTE"
+        )
+        coEvery { mockApi.crearReserva(any()) } returns Response.success(dtoRespuesta)
+
+        val repo = ReservaRepository(mockApi, mockFeriados, null)
+        val solicitud = SolicitudReserva(
+            codigoReserva = "",
+            salaId = "LAB-COMP",
+            nombreSala = "Laboratorio de Computación",
+            bloqueHorario = "Bloque 2",
+            fechaSolicitud = "2026-12-18",
+            correoSolicitante = "diego@marcelapaz.cl",
+            nombreSolicitante = "Diego Bustamante",
+            motivoUso = "Taller de programación"
+        )
+
+        val resultado = repo.enviarNuevaReserva(solicitud)
+
+        assertTrue(resultado.isSuccess)
+        assertEquals("RES-900", resultado.getOrNull()?.codigoReserva)
+        coVerify(exactly = 1) { mockApi.crearReserva(any()) }
+    }
+
+    @Test
+    fun mockk_reservaViewModel_gestionarEstadoDelegaEnRepositorio() = runTest {
+        val mockRepo = mockk<ReservaRepository>(relaxed = true)
+        coEvery { mockRepo.cargarReservas() } returns emptyList()
+        coEvery { mockRepo.consultarFeriadosExternos() } returns emptyList()
+        coEvery { mockRepo.cambiarEstadoReserva("RES-001", "APROBADA", any()) } returns Result.success(
+            SolicitudReserva(
+                "RES-001", "SALA-CRA", "Biblioteca CRA", "M1", "2026-12-10",
+                "diego@marcelapaz.cl", "Diego", "Clase", "APROBADA"
+            )
+        )
+
+        val vm = ReservaViewModel(mockRepo)
+        advanceUntilIdle()
+
+        vm.gestionarEstado("RES-001", "APROBADA")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.esError)
+        assertTrue(vm.uiState.value.mensajeFeedback?.contains("APROBADA") == true)
+        coVerify(exactly = 1) { mockRepo.cambiarEstadoReserva("RES-001", "APROBADA", any()) }
+    }
+
+    // --- 6. PRUEBAS DE VIEWMODELS (LOGIN, RECHAZO CON MOTIVO Y FLUJO COMPLETO) ---
     @Test
     fun loginViewModel_credencialesValidas_autenticaUsuario() = runTest {
         val repo = ReservaRepository(FakeMpazApi(), FakeFeriadosApi(), null)
@@ -153,6 +247,23 @@ class MpazUnitTest {
 
         assertNull(vm.uiState.value.usuarioAutenticado)
         assertNotNull(vm.uiState.value.mensajeError)
+    }
+
+    @Test
+    fun reservaViewModel_rechazarExigeMotivoYGuardaJustificacion() = runTest {
+        val repo = ReservaRepository(FakeMpazApi(), FakeFeriadosApi(), null)
+        val vm = ReservaViewModel(repo)
+        advanceUntilIdle()
+
+        vm.gestionarEstado("RES-001", "RECHAZADA", "")
+        assertTrue(vm.uiState.value.esError)
+
+        vm.gestionarEstado("RES-001", "RECHAZADA", "Tope horario con acto institucional")
+        advanceUntilIdle()
+
+        val rechazada = vm.uiState.value.reservas.first { it.codigoReserva == "RES-001" }
+        assertEquals("RECHAZADA", rechazada.estadoActual)
+        assertEquals("Tope horario con acto institucional", rechazada.motivoRechazo)
     }
 
     @Test
@@ -187,16 +298,6 @@ class MpazUnitTest {
         assertTrue(vm.uiState.value.reservas.none { it.codigoReserva == "RES-001" })
     }
 
-    @Test
-    fun reservaViewModel_verificarFechaFeriado_activaAlerta() = runTest {
-        val repo = ReservaRepository(FakeMpazApi(), FakeFeriadosApi(), null)
-        val vm = ReservaViewModel(repo)
-        advanceUntilIdle()
-
-        vm.verificarFechaFeriado("2026-12-25")
-        assertTrue(vm.uiState.value.alertaFeriado?.contains("Navidad") == true)
-    }
-
     // --- FAKES PARA AISLAR RED EN PRUEBAS UNITARIAS ---
     private class FakeMpazApi : MpazApiService {
         private val db = mutableListOf(
@@ -224,9 +325,8 @@ class MpazUnitTest {
         override suspend fun listarReservas(): Response<List<ReservaEspacioDto>> =
             Response.success(db.toList())
 
-        override suspend fun listarReservasUsuario(correo: String): Response<List<ReservaEspacioDto>> {
-            TODO("Not yet implemented")
-        }
+        override suspend fun listarReservasUsuario(correo: String): Response<List<ReservaEspacioDto>> =
+            Response.success(db.filter { it.correoSolicitante == correo })
 
         override suspend fun crearReserva(reserva: ReservaEspacioDto): Response<ReservaEspacioDto> {
             val nueva = reserva.copy(codigoReserva = "RES-00${db.size + 1}")

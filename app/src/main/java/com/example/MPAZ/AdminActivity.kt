@@ -43,9 +43,18 @@ import com.example.MPAZ.ui.theme.*
 class AdminActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val correoUsuario = intent.getStringExtra("CORREO_USUARIO") ?: "admin@marcelapaz.cl"
+        val nombreUsuario = intent.getStringExtra("NOMBRE_USUARIO") ?: "Coordinación Académica"
+        val perfilUsuario = intent.getStringExtra("PERFIL_USUARIO") ?: "COORDINADOR"
+
         setContent {
             EscuelaEscritoraMarcelaPazTheme {
-                PanelCoordinacionScreen(onCerrarSesion = { finish() })
+                PanelCoordinacionScreen(
+                    correoUsuario = correoUsuario,
+                    nombreUsuario = nombreUsuario,
+                    perfilUsuario = perfilUsuario,
+                    onCerrarSesion = { finish() }
+                )
             }
         }
     }
@@ -54,11 +63,18 @@ class AdminActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PanelCoordinacionScreen(
+    correoUsuario: String = "admin@marcelapaz.cl",
+    nombreUsuario: String = "Coordinación Académica",
+    perfilUsuario: String = "COORDINADOR",
     onCerrarSesion: () -> Unit,
     reservaViewModel: ReservaViewModel = viewModel()
 ) {
     val uiState by reservaViewModel.uiState.collectAsState()
+    val esDirectivo = perfilUsuario.equals("DIRECTIVO", ignoreCase = true)
+
     var tabSeleccionada by remember { mutableIntStateOf(0) }
+    var nombreVisible by remember { mutableStateOf(nombreUsuario) }
+    var mostrarEditarPerfil by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         reservaViewModel.refrescarDatos()
@@ -68,7 +84,7 @@ fun PanelCoordinacionScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = AzulEscolarTerciario,
+                    containerColor = if (esDirectivo) Color(0xFF3E2723) else AzulEscolarTerciario,
                     titleContentColor = Color.White,
                     actionIconContentColor = Color.White
                 ),
@@ -77,7 +93,7 @@ fun PanelCoordinacionScreen(
                         Surface(
                             shape = CircleShape,
                             color = Color.White,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.logo_marcela_paz),
@@ -86,10 +102,28 @@ fun PanelCoordinacionScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Coordinación Académica", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Column {
+                            Text(
+                                text = if (esDirectivo) "Panel Directivo • Auditoría" else "Coordinación Académica",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = nombreVisible,
+                                fontSize = 12.sp,
+                                color = DoradoSuave,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 actions = {
+                    IconButton(onClick = { mostrarEditarPerfil = true }) {
+                        Icon(Icons.Default.AccountCircle, contentDescription = "Editar Perfil")
+                    }
                     IconButton(
                         onClick = { reservaViewModel.refrescarDatos(notificar = true) },
                         enabled = !uiState.cargando
@@ -103,19 +137,21 @@ fun PanelCoordinacionScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tabSeleccionada == 0,
-                    onClick = { tabSeleccionada = 0 },
-                    icon = { Icon(Icons.Default.EventAvailable, contentDescription = null) },
-                    label = { Text("Solicitudes") }
-                )
-                NavigationBarItem(
-                    selected = tabSeleccionada == 1,
-                    onClick = { tabSeleccionada = 1 },
-                    icon = { Icon(Icons.Default.ManageAccounts, contentDescription = null) },
-                    label = { Text("Usuarios") }
-                )
+            if (!esDirectivo) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 0,
+                        onClick = { tabSeleccionada = 0 },
+                        icon = { Icon(Icons.Default.EventAvailable, contentDescription = null) },
+                        label = { Text("Solicitudes") }
+                    )
+                    NavigationBarItem(
+                        selected = tabSeleccionada == 1,
+                        onClick = { tabSeleccionada = 1 },
+                        icon = { Icon(Icons.Default.ManageAccounts, contentDescription = null) },
+                        label = { Text("Usuarios") }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -129,7 +165,7 @@ fun PanelCoordinacionScreen(
             if (uiState.cargando) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = AzulEscolarTerciario
+                    color = if (esDirectivo) DoradoLapizSecundario else AzulEscolarTerciario
                 )
             }
 
@@ -155,11 +191,14 @@ fun PanelCoordinacionScreen(
                 }
             }
 
-            if (tabSeleccionada == 0) {
+            if (esDirectivo || tabSeleccionada == 0) {
                 SeccionGestionReservas(
                     reservas = uiState.reservas,
+                    esDirectivo = esDirectivo,
                     onAprobar = { reservaViewModel.gestionarEstado(it, "APROBADA") },
-                    onRechazar = { reservaViewModel.gestionarEstado(it, "RECHAZADA") },
+                    onRechazar = { codigo, motivo ->
+                        reservaViewModel.gestionarEstado(codigo, "RECHAZADA", motivo)
+                    },
                     onEliminar = { reservaViewModel.eliminarSolicitud(it) }
                 )
             } else {
@@ -178,22 +217,102 @@ fun PanelCoordinacionScreen(
             }
         }
     }
+
+    if (mostrarEditarPerfil) {
+        DialogoEditarPerfilAdmin(
+            correo = correoUsuario,
+            nombreActual = nombreVisible,
+            rolEtiqueta = if (esDirectivo) "Directivo Institucional" else "Coordinador Académico",
+            onDismiss = { mostrarEditarPerfil = false },
+            onGuardar = { nuevoNombre, nuevaClave ->
+                reservaViewModel.editarPerfilUsuario(correoUsuario, nuevoNombre, nuevaClave)
+                if (nuevoNombre.trim().length >= 3) {
+                    nombreVisible = nuevoNombre.trim()
+                }
+                mostrarEditarPerfil = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialogoEditarPerfilAdmin(
+    correo: String,
+    nombreActual: String,
+    rolEtiqueta: String,
+    onDismiss: () -> Unit,
+    onGuardar: (String, String) -> Unit
+) {
+    var nombre by remember { mutableStateOf(nombreActual) }
+    var nuevaClave by remember { mutableStateOf("") }
+    var errorLocal by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar Perfil Institucional", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Correo: $correo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Rol asignado: $rolEtiqueta", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = nombre,
+                    onValueChange = { nombre = it; errorLocal = null },
+                    label = { Text("Nombre completo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = nuevaClave,
+                    onValueChange = { nuevaClave = it; errorLocal = null },
+                    label = { Text("Nueva contraseña (opcional)") },
+                    placeholder = { Text("Dejar vacío para mantener") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorLocal != null) {
+                    Text(errorLocal!!, color = RojoRechazado, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        nombre.trim().length < 3 -> errorLocal = "El nombre debe tener al menos 3 caracteres."
+                        nuevaClave.isNotBlank() && nuevaClave.trim().length < 6 ->
+                            errorLocal = "La contraseña debe tener al menos 6 caracteres."
+                        else -> onGuardar(nombre.trim(), nuevaClave.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VerdePetroleoPrimario)
+            ) {
+                Text("Guardar Cambios", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable
 private fun SeccionGestionReservas(
     reservas: List<SolicitudReserva>,
+    esDirectivo: Boolean = false,
     onAprobar: (String) -> Unit,
-    onRechazar: (String) -> Unit,
+    onRechazar: (String, String) -> Unit,
     onEliminar: (String) -> Unit
 ) {
     val context = LocalContext.current
     var filtroEstado by remember { mutableStateOf("TODOS") }
     var solicitudDetalle by remember { mutableStateOf<SolicitudReserva?>(null) }
+    var solicitudARechazar by remember { mutableStateOf<SolicitudReserva?>(null) }
 
     val pendientes = reservas.count { it.estadoActual == "PENDIENTE" }
     val aprobadas = reservas.count { it.estadoActual == "APROBADA" }
     val rechazadas = reservas.count { it.estadoActual == "RECHAZADA" }
+    val urgentes = reservas.count { it.esUrgente }
+    val tasaAprobacion = if (reservas.isNotEmpty()) (aprobadas * 100) / reservas.size else 0
 
     val listaFiltrada = when (filtroEstado) {
         "PENDIENTE" -> reservas.filter { it.estadoActual == "PENDIENTE" }
@@ -203,6 +322,36 @@ private fun SeccionGestionReservas(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (esDirectivo) {
+            Surface(
+                color = DoradoSuave.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, DoradoLapizSecundario),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Vista Ejecutiva de Supervisión (Solo Lectura)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Aprobación: $tasaAprobacion% • Urgentes: $urgentes • Rechazadas: $rechazadas",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(Icons.Default.Visibility, contentDescription = null, tint = DoradoLapizSecundario)
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -229,7 +378,7 @@ private fun SeccionGestionReservas(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(
                 items = listaFiltrada,
-                key = { "${it.codigoReserva}_${it.estadoActual}" }
+                key = { "${it.codigoReserva}_${it.estadoActual}_${it.motivoRechazo}" }
             ) { reserva ->
                 ElevatedCard(
                     shape = RoundedCornerShape(14.dp),
@@ -271,7 +420,7 @@ private fun SeccionGestionReservas(
                             )
                         }
 
-                        Text("Docente: ${reserva.nombreSolicitante} (${reserva.correoSolicitante})", fontSize = 12.sp)
+                        Text("Solicitante: ${reserva.nombreSolicitante} (${reserva.correoSolicitante})", fontSize = 12.sp)
                         Text("Fecha: ${reserva.fechaSolicitud} • ${reserva.bloqueHorario}", fontSize = 12.sp, color = Color.Gray)
                         Text("Actividad: ${reserva.motivoUso}", fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
 
@@ -282,6 +431,18 @@ private fun SeccionGestionReservas(
                                 color = RojoRechazado,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+
+                        if (reserva.estadoActual == "RECHAZADA" && reserva.motivoRechazo.isNotBlank()) {
+                            Text(
+                                text = "Motivo rechazo: ${reserva.motivoRechazo}",
+                                fontSize = 12.sp,
+                                color = RojoRechazado,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
@@ -318,37 +479,42 @@ private fun SeccionGestionReservas(
                         ) {
                             Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Ver Detalle y Adjuntos", fontSize = 12.sp)
+                            Text(
+                                text = if (esDirectivo) "Auditar Detalle, Adjuntos y Motivos" else "Ver Detalle y Adjuntos",
+                                fontSize = 12.sp
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { onAprobar(reserva.codigoReserva) },
-                                colors = ButtonDefaults.buttonColors(containerColor = VerdeAprobado),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
+                        // Solo el Coordinador Académico puede aprobar, rechazar o eliminar solicitudes
+                        if (!esDirectivo) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Aprobar", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onRechazar(reserva.codigoReserva) },
-                                border = BorderStroke(1.dp, RojoRechazado),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, tint = RojoRechazado, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Rechazar", color = RojoRechazado, fontSize = 12.sp)
-                            }
-                            IconButton(onClick = { onEliminar(reserva.codigoReserva) }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar", tint = Color.Gray)
+                                Button(
+                                    onClick = { onAprobar(reserva.codigoReserva) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VerdeAprobado),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Aprobar", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { solicitudARechazar = reserva },
+                                    border = BorderStroke(1.dp, RojoRechazado),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, tint = RojoRechazado, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Rechazar", color = RojoRechazado, fontSize = 12.sp)
+                                }
+                                IconButton(onClick = { onEliminar(reserva.codigoReserva) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar", tint = Color.Gray)
+                                }
                             }
                         }
                     }
@@ -357,6 +523,19 @@ private fun SeccionGestionReservas(
         }
     }
 
+    // Diálogo para ingresar el motivo al rechazar (solo Coordinador)
+    solicitudARechazar?.let { sol ->
+        DialogoMotivoRechazo(
+            solicitud = sol,
+            onDismiss = { solicitudARechazar = null },
+            onConfirmarRechazo = { motivoIngresado ->
+                onRechazar(sol.codigoReserva, motivoIngresado)
+                solicitudARechazar = null
+            }
+        )
+    }
+
+    // Diálogo de detalle completo (para Coordinador y auditoría de Directivo)
     solicitudDetalle?.let { sol ->
         AlertDialog(
             onDismissRequest = { solicitudDetalle = null },
@@ -367,7 +546,7 @@ private fun SeccionGestionReservas(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Detalle de Solicitud",
+                        text = if (esDirectivo) "Auditoría de Solicitud" else "Detalle de Solicitud",
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
                         modifier = Modifier.weight(1f)
@@ -393,7 +572,7 @@ private fun SeccionGestionReservas(
                     Text("Código: ${sol.codigoReserva}", fontSize = 12.sp, color = Color.Gray)
                     Text("Estado: ${sol.estadoActual}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     HorizontalDivider()
-                    Text("Docente: ${sol.nombreSolicitante}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Solicitante: ${sol.nombreSolicitante}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text("Correo: ${sol.correoSolicitante}", fontSize = 12.sp, color = Color.Gray)
                     Text("Espacio: ${sol.nombreSala}", fontSize = 13.sp)
                     Text("Fecha y Bloque: ${sol.fechaSolicitud} • ${sol.bloqueHorario}", fontSize = 13.sp)
@@ -401,20 +580,64 @@ private fun SeccionGestionReservas(
 
                     if (sol.esUrgente) {
                         Surface(
-                            color = Color(0xFFFFEBEE),
+                            color = MaterialTheme.colorScheme.errorContainer,
                             border = BorderStroke(1.dp, RojoRechazado),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.PriorityHigh, contentDescription = null, tint = RojoRechazado, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.PriorityHigh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Motivo de Urgencia:", fontWeight = FontWeight.Bold, color = RojoRechazado, fontSize = 12.sp)
+                                    Text(
+                                        "Motivo de Urgencia:",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontSize = 12.sp
+                                    )
                                 }
                                 Text(
                                     text = sol.motivoUrgencia.ifBlank { "Sin motivo detallado" },
                                     fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (sol.estadoActual == "RECHAZADA") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(1.dp, RojoRechazado),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Cancel,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "Motivo de Rechazo (Coordinación):",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Text(
+                                    text = sol.motivoRechazo.ifBlank { "Sin motivo registrado" },
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
@@ -472,21 +695,23 @@ private fun SeccionGestionReservas(
                 }
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        onRechazar(sol.codigoReserva)
-                        solicitudDetalle = null
-                    }) {
-                        Text("Rechazar", color = RojoRechazado)
-                    }
-                    Button(
-                        onClick = {
-                            onAprobar(sol.codigoReserva)
+                if (!esDirectivo) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
                             solicitudDetalle = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = VerdeAprobado)
-                    ) {
-                        Text("Aprobar")
+                            solicitudARechazar = sol
+                        }) {
+                            Text("Rechazar", color = RojoRechazado)
+                        }
+                        Button(
+                            onClick = {
+                                onAprobar(sol.codigoReserva)
+                                solicitudDetalle = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = VerdeAprobado)
+                        ) {
+                            Text("Aprobar")
+                        }
                     }
                 }
             },
@@ -500,16 +725,97 @@ private fun SeccionGestionReservas(
 }
 
 @Composable
+private fun DialogoMotivoRechazo(
+    solicitud: SolicitudReserva,
+    onDismiss: () -> Unit,
+    onConfirmarRechazo: (String) -> Unit
+) {
+    val motivosRapidos = listOf(
+        "Tope horario con actividad institucional",
+        "Espacio en mantención técnica",
+        "Falta respaldo documental"
+    )
+    var motivo by remember { mutableStateOf("") }
+    var errorLocal by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Motivo de Rechazo", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Indica por qué se rechaza la solicitud ${solicitud.codigoReserva} (${solicitud.nombreSala}):",
+                    fontSize = 13.sp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    motivosRapidos.forEach { sugerencia ->
+                        OutlinedButton(
+                            onClick = {
+                                motivo = sugerencia
+                                errorLocal = null
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(sugerencia, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = motivo,
+                    onValueChange = {
+                        motivo = it
+                        errorLocal = null
+                    },
+                    label = { Text("Explicación para el docente *") },
+                    placeholder = { Text("Ej: Sala reservada para consejo de profesores...") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorLocal != null) {
+                    Text(errorLocal!!, color = RojoRechazado, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (motivo.trim().length < 4) {
+                        errorLocal = "Escribe un motivo de al menos 4 caracteres."
+                    } else {
+                        onConfirmarRechazo(motivo.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = RojoRechazado)
+            ) {
+                Text("Confirmar Rechazo", color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun SeccionGestionUsuarios(
     usuarios: List<Usuario>,
     onCrearUsuario: (String, String, String, String) -> Unit,
     onCambiarClave: (String, String) -> Unit,
     onEliminarUsuario: (String) -> Unit
 ) {
+    val rolesDisponibles = listOf(
+        "DOCENTE" to "Docente",
+        "COORDINADOR" to "Coordinador",
+        "DIRECTIVO" to "Directivo",
+        "ENCARGADO_SALA" to "Encargado Sala"
+    )
     var nombre by remember { mutableStateOf("") }
     var correo by remember { mutableStateOf("") }
     var clave by remember { mutableStateOf("") }
     var perfil by remember { mutableStateOf("DOCENTE") }
+    var expandirRoles by remember { mutableStateOf(false) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -549,13 +855,36 @@ private fun SeccionGestionUsuarios(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = perfil == "DOCENTE", onClick = { perfil = "DOCENTE" })
-                        Text("Docente", fontSize = 13.sp)
-                        Spacer(Modifier.width(16.dp))
-                        RadioButton(selected = perfil == "COORDINADOR", onClick = { perfil = "COORDINADOR" })
-                        Text("Coordinador", fontSize = 13.sp)
+
+                    ExposedDropdownMenuBox(
+                        expanded = expandirRoles,
+                        onExpandedChange = { expandirRoles = !expandirRoles }
+                    ) {
+                        val etiquetaSeleccionada = rolesDisponibles.firstOrNull { it.first == perfil }?.second ?: perfil
+                        OutlinedTextField(
+                            value = etiquetaSeleccionada,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Rol institucional (4 perfiles)") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandirRoles) },
+                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expandirRoles,
+                            onDismissRequest = { expandirRoles = false }
+                        ) {
+                            rolesDisponibles.forEach { (codigoRol, nombreRol) ->
+                                DropdownMenuItem(
+                                    text = { Text(nombreRol) },
+                                    onClick = {
+                                        perfil = codigoRol
+                                        expandirRoles = false
+                                    }
+                                )
+                            }
+                        }
                     }
+
                     Button(
                         onClick = {
                             onCrearUsuario(nombre, correo, clave, perfil)
@@ -580,7 +909,7 @@ private fun SeccionGestionUsuarios(
                 text = "Cuentas Registradas (${usuarios.size})",
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
-                color = VerdePetroleoOscuro
+                color = MaterialTheme.colorScheme.primary
             )
         }
 
@@ -605,9 +934,13 @@ private fun TarjetaCuentaExpandible(
     var nuevaClave by remember { mutableStateOf("") }
     var verClave by remember { mutableStateOf(false) }
 
-    val esCoordinador = user.perfil.equals("COORDINADOR", ignoreCase = true)
-    val etiquetaCargo = if (esCoordinador) "Coordinador" else "Docente"
-    val colorCargo = if (esCoordinador) AzulEscolarTerciario else VerdePetroleoPrimario
+    val etiquetaCargo = user.obtenerEtiquetaRol()
+    val colorCargo = when (user.perfil.uppercase()) {
+        "COORDINADOR" -> AzulEscolarTerciario
+        "DIRECTIVO" -> DoradoLapizSecundario
+        "ENCARGADO_SALA" -> NaranjaPendiente
+        else -> VerdePetroleoPrimario
+    }
 
     OutlinedCard(
         shape = RoundedCornerShape(12.dp),
@@ -616,7 +949,6 @@ private fun TarjetaCuentaExpandible(
             .clickable { expandido = !expandido }
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Vista compacta: SOLO Nombre y Cargo
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -662,7 +994,6 @@ private fun TarjetaCuentaExpandible(
                 )
             }
 
-            // Vista desplegable al tocar la tarjeta
             AnimatedVisibility(visible = expandido) {
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
@@ -679,7 +1010,6 @@ private fun TarjetaCuentaExpandible(
                         color = Color.Gray
                     )
 
-                    // Botón y formulario para cambiar contraseña
                     OutlinedButton(
                         onClick = {
                             editandoClave = !editandoClave
@@ -729,7 +1059,6 @@ private fun TarjetaCuentaExpandible(
                         }
                     }
 
-                    // Opción de eliminar cuenta (protegiendo admin@marcelapaz.cl)
                     if (user.correo != "admin@marcelapaz.cl") {
                         TextButton(
                             onClick = onEliminarUsuario,

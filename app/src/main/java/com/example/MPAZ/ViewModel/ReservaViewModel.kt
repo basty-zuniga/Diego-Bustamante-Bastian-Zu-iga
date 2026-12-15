@@ -65,7 +65,7 @@ class ReservaViewModel(
             onSuccess = { usuario ->
                 _uiState.value = _uiState.value.copy(
                     usuarios = repository.listarUsuarios().toList(),
-                    mensajeFeedback = "Cuenta creada para ${usuario.nombreCompleto} (${usuario.perfil}).",
+                    mensajeFeedback = "Cuenta creada para ${usuario.nombreCompleto} (${usuario.obtenerEtiquetaRol()}).",
                     esError = false
                 )
             },
@@ -117,6 +117,29 @@ class ReservaViewModel(
             onFailure = { err ->
                 _uiState.value = _uiState.value.copy(
                     mensajeFeedback = err.message ?: "No se pudo actualizar la contraseña.",
+                    esError = true
+                )
+            }
+        )
+    }
+
+    fun editarPerfilUsuario(correo: String, nuevoNombre: String, nuevaClave: String) {
+        val res = repository.actualizarPerfilUsuario(
+            correo = correo,
+            nuevoNombre = nuevoNombre,
+            nuevaClave = nuevaClave.ifBlank { null }
+        )
+        res.fold(
+            onSuccess = { actualizado ->
+                _uiState.value = _uiState.value.copy(
+                    usuarios = repository.listarUsuarios().toList(),
+                    mensajeFeedback = "Perfil actualizado: ${actualizado.nombreCompleto}.",
+                    esError = false
+                )
+            },
+            onFailure = { err ->
+                _uiState.value = _uiState.value.copy(
+                    mensajeFeedback = err.message ?: "No se pudo actualizar el perfil.",
                     esError = true
                 )
             }
@@ -196,17 +219,29 @@ class ReservaViewModel(
         }
     }
 
-    fun gestionarEstado(codigoReserva: String, nuevoEstado: String) {
+    fun gestionarEstado(codigoReserva: String, nuevoEstado: String, motivoRechazo: String = "") {
+        if (nuevoEstado == "RECHAZADA" && motivoRechazo.trim().length < 4) {
+            _uiState.value = _uiState.value.copy(
+                mensajeFeedback = "Debes ingresar un motivo válido para rechazar la solicitud.",
+                esError = true
+            )
+            return
+        }
+
         _uiState.value = _uiState.value.copy(cargando = true)
         viewModelScope.launch {
-            val res = repository.cambiarEstadoReserva(codigoReserva, nuevoEstado)
+            val res = repository.cambiarEstadoReserva(codigoReserva, nuevoEstado, motivoRechazo)
             res.fold(
                 onSuccess = {
                     val actualizadas = repository.cargarReservas()
                     _uiState.value = _uiState.value.copy(
                         cargando = false,
                         reservas = actualizadas.toList(),
-                        mensajeFeedback = "Reserva $codigoReserva marcada como $nuevoEstado.",
+                        mensajeFeedback = if (nuevoEstado == "RECHAZADA") {
+                            "Reserva $codigoReserva rechazada. Motivo registrado."
+                        } else {
+                            "Reserva $codigoReserva marcada como $nuevoEstado."
+                        },
                         esError = false
                     )
                 },

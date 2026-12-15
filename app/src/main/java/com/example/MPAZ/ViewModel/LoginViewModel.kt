@@ -44,6 +44,24 @@ class LoginViewModel(
         }
     }
 
+    fun registrarUsuario(nombre: String, correo: String, clave: String, perfil: String) {
+        val resultado = repository.crearUsuario(nombre, correo, clave, perfil)
+        resultado.onFailure { error ->
+            _uiState.value = _uiState.value.copy(
+                mensajeError = error.message ?: "No se pudo registrar el usuario."
+            )
+        }
+    }
+
+    fun recuperarClave(correo: String, nuevaClave: String) {
+        val resultado = repository.actualizarClaveUsuario(correo, nuevaClave)
+        resultado.onFailure { error ->
+            _uiState.value = _uiState.value.copy(
+                mensajeError = error.message ?: "No se pudo restablecer la contraseña."
+            )
+        }
+    }
+
     fun limpiarError() {
         _uiState.value = _uiState.value.copy(mensajeError = null)
     }
